@@ -1,0 +1,40 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <TargetFramework>net472</TargetFramework>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <AssemblyName>Scope-Reticle-Rescaler</AssemblyName>
+    <RootNamespace>ScopeReticleRescaler</RootNamespace>
+  </PropertyGroup>
+  <!-- Put this folder at <SPT>\SourceMods\Scope-Reticle-Rescaler (same layout PiP-Disabler uses) -->
+  <ItemGroup>
+    <Reference Include="BepInEx"><HintPath>..\..\BepInEx\core\BepInEx.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>..\..\BepInEx\core\0Harmony.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="spt-reflection"><HintPath>..\..\BepInEx\plugins\spt\spt-reflection.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="Assembly-CSharp"><HintPath>..\..\EscapeFromTarkov_Data\Managed\Assembly-CSharp.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="Comfort"><HintPath>..\..\EscapeFromTarkov_Data\Managed\Comfort.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="UnityEngine"><HintPath>..\..\EscapeFromTarkov_Data\Managed\UnityEngine.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>..\..\EscapeFromTarkov_Data\Managed\UnityEngine.CoreModule.dll</HintPath><Private>False</Private></Reference>
+  </ItemGroup>
+
+  <!-- Release zip: after every successful build, package the DLL into a drop-in SPT layout:
+       Scope-Reticle-Rescaler.zip  ->  BepInEx/plugins/Scope-Reticle-Rescaler/Scope-Reticle-Rescaler.dll
+       Written to the project folder, next to this csproj. Disable with: dotnet build -p:CreateReleaseZip=false -->
+  <PropertyGroup>
+    <CreateReleaseZip Condition="'$(CreateReleaseZip)' == ''">true</CreateReleaseZip>
+  </PropertyGroup>
+
+  <Target Name="PackageReleaseZip" AfterTargets="Build" Condition="'$(CreateReleaseZip)' == 'true'">
+    <PropertyGroup>
+      <_ReleaseStage>$(MSBuildProjectDirectory)/obj/release-stage</_ReleaseStage>
+      <_ReleaseZip>$(MSBuildProjectDirectory)/Scope-Reticle-Rescaler.zip</_ReleaseZip>
+    </PropertyGroup>
+
+    <RemoveDir Directories="$(_ReleaseStage)" />
+    <Copy SourceFiles="$(TargetPath)" DestinationFolder="$(_ReleaseStage)/BepInEx/plugins/Scope-Reticle-Rescaler" />
+    <ZipDirectory SourceDirectory="$(_ReleaseStage)" DestinationFile="$(_ReleaseZip)" Overwrite="true" />
+    <RemoveDir Directories="$(_ReleaseStage)" />
+
+    <Message Importance="high" Text="Release zip: $(_ReleaseZip)" />
+  </Target>
+</Project>
