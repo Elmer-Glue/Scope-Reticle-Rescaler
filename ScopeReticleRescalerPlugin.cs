@@ -1,12 +1,10 @@
 using System;
 using System.Collections.Generic;
-using System.Reflection;
 using BepInEx;
-using BepInEx.Bootstrap;
 using BepInEx.Configuration;
 using BepInEx.Logging;
+using BepInEx.Unity.IL2CPP;
 using EFT.CameraControl;
-using HarmonyLib;
 using UnityEngine;
 
 namespace ScopeReticleRescaler
@@ -14,28 +12,26 @@ namespace ScopeReticleRescaler
     /// <summary>
     /// Scales the reticle of vanilla (PiP) scopes, with a master setting and one setting per scope.
     ///
-    /// How vanilla draws reticles (from Assembly-CSharp):
-    ///   OpticRetrice (on the main camera) draws ScopeReticle.Mesh through a command buffer and, every
-    ///   OnPreCull, publishes its private float _scale as the global shader float "_Scale".
-    ///   - Static mesh scopes: SetOpticSight(os) assigns mesh/material; _scale is never recomputed
-    ///     (it stays at its initial 1.0), so we set it after SetOpticSight.
-    ///   - Variable scopes: ScopeZoomHandler calls UpdateTransform(os) every frame, which sets
-    ///     _scale = ScopeReticle.Scale * 0.1, so we multiply it afterwards.
-    ///   - Texture-reticle scopes (CanUpdate == false, e.g. ACOGs): see <see cref="TextureReticle"/>.
+    /// How SPT 5.0 draws reticles (inferred from the IL2CPP interop assemblies):
+    ///   - Adjustable scopes: CrosshairOpticController.SetCrosshair(os) assigns the ScopeReticle mesh and
+    ///     ScopeZoomHandler.UpdateCrosshair() updates it; RenderStack's CrosshairFeature draws it with its
+    ///     _scale field, which we multiply (see <see cref="CrosshairScale"/>).
+    ///   - Other scopes: CrosshairEffect draws OpticSight.Mesh / Material directly
+    ///     (see <see cref="StaticReticle"/>).
     ///
-    /// Multipliers: static and texture scopes use master x own setting; variable scopes use only their own setting.
+    /// Multipliers: static scopes use master x own setting; variable scopes use only their own setting.
     /// </summary>
     [BepInPlugin("com.scopereticlerescaler", "Scope Reticle Rescaler", Version)]
-    public sealed class ScopeReticleRescalerPlugin : BaseUnityPlugin
+    [BepInDependency("com.sptushonka.core")]
+    public sealed class ScopeReticleRescalerPlugin : BasePlugin
     {
-        public const string Version = "1.0.0";
+        public const string Version = "2.0.0";
 
-        internal static ManualLogSource Log;
+        internal static new ManualLogSource Log;
         internal static ConfigEntry<float> ReticleScale;
         internal static ConfigEntry<bool> DebugLogging;
 
         private static ConfigFile _config;
-        private static readonly FieldInfo ScaleField = AccessTools.Field(typeof(OpticRetrice), "_scale");
 
         // prefab name -> that scope's setting
         private static readonly Dictionary<string, ConfigEntry<float>> ScopeEntries = new Dictionary<string, ConfigEntry<float>>();
@@ -50,47 +46,29 @@ namespace ScopeReticleRescaler
 
         // ---------------------------------------------------------------- lifecycle
 
-        private void Awake()
+        public override void Load()
         {
-            Log = Logger;
+            Log = base.Log;
             _config = Config;
             BindSettings();
 
-            if (ScaleField == null)
-            {
-                Log.LogError("OpticRetrice._scale not found - game version mismatch, mod disabled.");
-                return;
-            }
-
             try
             {
-                new SetOpticSightPatch().Enable();
-                new UpdateTransformPatch().Enable();
+                new EnableOpticSightPatch().Enable();
+                new DisableOpticSightPatch().Enable();
+                new SetCrosshairPatch().Enable();
+                new UpdateCrosshairPatch().Enable();
             }
             catch (Exception ex)
             {
-                Log.LogError("Failed to apply patches: " + ex);
+                Log.LogError("Failed to apply patches (game version mismatch?): " + ex);
                 return;
             }
 
-            if (Chainloader.PluginInfos.ContainsKey("com.fiodor.pipdisabler"))
+            if (IL2CPPChainloader.Instance.Plugins.ContainsKey("com.fiodor.pipdisabler"))
                 Log.LogWarning("PiP-Disabler is installed; it draws reticles itself, so this mod will have little or no effect on scopes it handles.");
 
             Log.LogInfo("Scope Reticle Rescaler " + Version + " loaded.");
-        }
-
-        private void OnDestroy()
-        {
-            ReticleScale.SettingChanged -= OnSettingChanged;
-            foreach (var entry in ScopeEntries.Values) entry.SettingChanged -= OnSettingChanged;
-            foreach (var entry in ModdedEntries.Values) entry.SettingChanged -= OnSettingChanged;
-            ScopeEntries.Clear();
-            ModdedEntries.Clear();
-            OpticLookup.Clear();
-            ScopeTags.Clear();
-            _activeEntry = null;
-            TextureReticle.ReleaseCache();
-            TextureReticle.Restore();
         }
 
         private void BindSettings()
@@ -162,6 +140,20 @@ namespace ScopeReticleRescaler
         internal static void Debug(string msg)
         {
             if (DebugLogging != null && DebugLogging.Value) Log.LogInfo("[Scope Reticle Rescaler] " + msg);
+        }
+
+        private static readonly HashSet<(int, string)> Reported = new HashSet<(int, string)>();
+
+        /// <summary>With Debug Logging on, logs once per scope and step how a scope was handled.</summary>
+        internal static void Report(OpticSight os, string step)
+        {
+            if (!DebugLogging.Value || !Reported.Add((os.GetInstanceID(), step))) return;
+
+            var mat = os.Material;
+            Log.LogInfo("Scope '" + os.name + "' " + step + ": adjustable=" + os.IsAdjustable +
+                        ", variable zoom=" + IsVariableZoom(os) + ", multiplier=" + EffectiveMultiplier(os).ToString("F3") +
+                        ", shader=" + (mat == null ? "none" : mat.shader.name) +
+                        ", crosshair " + CrosshairScale.Describe());
         }
 
         // ---------------------------------------------------------------- multipliers
@@ -236,9 +228,31 @@ namespace ScopeReticleRescaler
             return IsVariableZoom(os) ? own : ReticleScale.Value * own;
         }
 
+        private static int _zoomTypeId;
+        private static bool _zoomTypeKnown, _zoomTypeVariable;
+
+        /// <summary>The scope may have been moved to another weapon since it was last used.</summary>
+        internal static void ForgetZoomType()
+        {
+            _zoomTypeKnown = false;
+        }
+
+        /// <summary>Remembered for the last scope asked about, because this is called every frame.</summary>
         internal static bool IsVariableZoom(OpticSight os)
         {
             if (os == null) return false;
+            int id = os.GetInstanceID();
+            if (!_zoomTypeKnown || id != _zoomTypeId)
+            {
+                _zoomTypeVariable = FindZoomHandler(os);
+                _zoomTypeId = id;
+                _zoomTypeKnown = true;
+            }
+            return _zoomTypeVariable;
+        }
+
+        private static bool FindZoomHandler(OpticSight os)
+        {
             if (os.GetComponentInParent<ScopeZoomHandler>() != null) return true;
             if (os.GetComponentInChildren<ScopeZoomHandler>(true) != null) return true;
 
@@ -250,36 +264,23 @@ namespace ScopeReticleRescaler
 
         // ---------------------------------------------------------------- applying
 
-        internal static float GetScale(OpticRetrice r) { return (float)ScaleField.GetValue(r); }
-        internal static void SetScale(OpticRetrice r, float v) { ScaleField.SetValue(r, v); }
-
-        /// <summary>Static mesh scope: _scale is never recomputed by the game, so we own it.</summary>
-        internal static void ApplyStatic(OpticRetrice r, OpticSight os)
+        internal static OpticSight CurrentOpticSight()
         {
-            float v = EffectiveMultiplier(os);
-            SetScale(r, v);
-            Debug("static scope '" + os.name + "': reticle _scale = " + v.ToString("F3"));
+            if (!CameraManager.Exist) return null;
+            var ocm = CameraManager.Instance.OpticCameraManager;
+            return ocm == null ? null : ocm.CurrentOpticSight;
         }
 
         /// <summary>Re-applies settings to the scope currently in use (after a config change).</summary>
         private static void ReapplyToCurrentOptic()
         {
-            if (!CameraManager.Exist) return;
-            var ocm = CameraManager.Instance.OpticCameraManager;
-            if (ocm == null) return;
-            OpticRetrice r = ocm.OpticRetrice;
-            OpticSight os = ocm.CurrentOpticSight;
-            if (r == null || os == null) return;
+            OpticSight os = CurrentOpticSight();
+            if (os == null) return;
 
-            if (!r.CanUpdate)
-            {
-                TextureReticle.Restore();
-                TextureReticle.Apply(os);
-            }
-            else if (IsVariableZoom(os))
-                r.UpdateTransform(os);   // recomputes vanilla _scale; UpdateTransformPatch re-applies the scope's setting
-            else
-                ApplyStatic(r, os);
+            // the same two steps as when the scope is put in use (see Patches.cs)
+            CrosshairScale.Apply(EffectiveMultiplier(os));
+            if (!os.IsAdjustable)
+                StaticReticle.Apply(os);
         }
     }
 

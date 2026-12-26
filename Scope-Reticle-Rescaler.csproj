@@ -1,20 +1,26 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup>
-    <TargetFramework>net472</TargetFramework>
+    <TargetFramework>net10.0</TargetFramework>
     <LangVersion>latest</LangVersion>
     <Nullable>disable</Nullable>
     <AssemblyName>Scope-Reticle-Rescaler</AssemblyName>
     <RootNamespace>ScopeReticleRescaler</RootNamespace>
+    <!-- Put this folder at <SPT>\SourceMods\Scope-Reticle-Rescaler, or build with -p:SptRoot=C:\path\to\SPT\ -->
+    <SptRoot Condition="'$(SptRoot)' == ''">..\..\</SptRoot>
+    <BepInExDir>$(SptRoot)BepInEx\</BepInExDir>
+    <SptPluginDir Condition="'$(SptPluginDir)' == ''">$(BepInExDir)plugins\sptushonka\</SptPluginDir>
   </PropertyGroup>
-  <!-- Put this folder at <SPT>\SourceMods\Scope-Reticle-Rescaler (same layout PiP-Disabler uses) -->
   <ItemGroup>
-    <Reference Include="BepInEx"><HintPath>..\..\BepInEx\core\BepInEx.dll</HintPath><Private>False</Private></Reference>
-    <Reference Include="0Harmony"><HintPath>..\..\BepInEx\core\0Harmony.dll</HintPath><Private>False</Private></Reference>
-    <Reference Include="spt-reflection"><HintPath>..\..\BepInEx\plugins\spt\spt-reflection.dll</HintPath><Private>False</Private></Reference>
-    <Reference Include="Assembly-CSharp"><HintPath>..\..\EscapeFromTarkov_Data\Managed\Assembly-CSharp.dll</HintPath><Private>False</Private></Reference>
-    <Reference Include="Comfort"><HintPath>..\..\EscapeFromTarkov_Data\Managed\Comfort.dll</HintPath><Private>False</Private></Reference>
-    <Reference Include="UnityEngine"><HintPath>..\..\EscapeFromTarkov_Data\Managed\UnityEngine.dll</HintPath><Private>False</Private></Reference>
-    <Reference Include="UnityEngine.CoreModule"><HintPath>..\..\EscapeFromTarkov_Data\Managed\UnityEngine.CoreModule.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="BepInEx.Core"><HintPath>$(BepInExDir)core\BepInEx.Core.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="BepInEx.Unity.IL2CPP"><HintPath>$(BepInExDir)core\BepInEx.Unity.IL2CPP.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="0Harmony"><HintPath>$(BepInExDir)core\0Harmony.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="Il2CppInterop.Runtime"><HintPath>$(BepInExDir)core\Il2CppInterop.Runtime.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="SPTushonka.Reflection"><HintPath>$(SptPluginDir)SPTushonka.Reflection.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="Il2Cppmscorlib"><HintPath>$(BepInExDir)interop\Il2Cppmscorlib.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="Assembly-CSharp"><HintPath>$(BepInExDir)interop\Assembly-CSharp.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="RenderStack"><HintPath>$(BepInExDir)interop\RenderStack.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="Comfort"><HintPath>$(BepInExDir)interop\Comfort.dll</HintPath><Private>False</Private></Reference>
+    <Reference Include="UnityEngine.CoreModule"><HintPath>$(BepInExDir)interop\UnityEngine.CoreModule.dll</HintPath><Private>False</Private></Reference>
   </ItemGroup>
 
   <!-- Release zip: after every successful build, package the DLL into a drop-in SPT layout:

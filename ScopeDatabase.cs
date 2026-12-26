@@ -15,7 +15,7 @@ namespace ScopeReticleRescaler
         }
     }
 
-    /// <summary>Every vanilla scope with a per-scope setting. Generated from the SPT 4.1 item database (sorted by name).</summary>
+    /// <summary>Every vanilla scope with a per-scope setting. Generated from the SPT 4.1 item database; unmatched prefabs fall back to "Modded" (sorted by name).</summary>
     internal static class ScopeDatabase
     {
         public const string AssaultSection = "Scopes - Assault";
